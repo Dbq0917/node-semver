@@ -175,21 +175,20 @@ class Range {
       throw new TypeError('a Range is required')
     }
 
-    return this.set.some((thisComparators) => {
-      return (
-        isSatisfiable(thisComparators, options) &&
-        range.set.some((rangeComparators) => {
-          return (
-            isSatisfiable(rangeComparators, options) &&
-            thisComparators.every((thisComparator) => {
-              return rangeComparators.every((rangeComparator) => {
-                return thisComparator.intersects(rangeComparator, options)
-              })
-            })
-          )
-        })
-      )
-    })
+    options = parseOptions(options === undefined ? this.options : options)
+    for (const thisComparators of this.set) {
+      for (const rangeComparators of range.set) {
+        const comparators = thisComparators.concat(rangeComparators)
+        if (minimumFromComparators(
+          comparators,
+          options,
+          [thisComparators, rangeComparators]
+        )) {
+          return true
+        }
+      }
+    }
+    return false
   }
 
   // if ANY of the sets match ALL of its comparators, then pass
@@ -225,6 +224,7 @@ const Comparator = require('./comparator')
 const debug = require('../internal/debug')
 const SemVer = require('./semver')
 const trimComparatorWhitespace = require('../internal/trim-comparator-whitespace')
+const { minimumFromComparators } = require('../internal/range-witness')
 const {
   safeRe: re,
   src,
@@ -239,24 +239,6 @@ const BUILDSTRIPRE = new RegExp(src[t.BUILD], 'g')
 
 const isNullSet = c => c.value === '<0.0.0-0'
 const isAny = c => c.value === ''
-
-// take a set of comparators and determine whether there
-// exists a version which can satisfy it
-const isSatisfiable = (comparators, options) => {
-  let result = true
-  const remainingComparators = comparators.slice()
-  let testComparator = remainingComparators.pop()
-
-  while (result && remainingComparators.length) {
-    result = remainingComparators.every((otherComparator) => {
-      return testComparator.intersects(otherComparator, options)
-    })
-
-    testComparator = remainingComparators.pop()
-  }
-
-  return result
-}
 
 // comprised of xranges, tildes, stars, and gtlt's at this point.
 // already replaced the hyphen ranges

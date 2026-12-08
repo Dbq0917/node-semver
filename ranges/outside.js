@@ -4,16 +4,14 @@ const SemVer = require('../classes/semver')
 const Comparator = require('../classes/comparator')
 const { ANY } = Comparator
 const Range = require('../classes/range')
-const satisfies = require('../functions/satisfies')
+const parseOptions = require('../internal/parse-options')
+const { minimumFromComparators } = require('../internal/range-witness')
 const gt = require('../functions/gt')
 const lt = require('../functions/lt')
 const lte = require('../functions/lte')
 const gte = require('../functions/gte')
 
-const outside = (version, range, hilo, options) => {
-  version = new SemVer(version, options)
-  range = new Range(range, options)
-
+const legacyOutside = (version, range, hilo, options) => {
   let gtfn, ltefn, ltfn, comp, ecomp
   switch (hilo) {
     case '>':
@@ -30,17 +28,7 @@ const outside = (version, range, hilo, options) => {
       comp = '<'
       ecomp = '<='
       break
-    default:
-      throw new TypeError('Must provide a hilo val of "<" or ">"')
   }
-
-  // If it satisfies the range it is not outside
-  if (satisfies(version, range, options)) {
-    return false
-  }
-
-  // From now on, variable terms are as if we're in "gtr" mode.
-  // but note that everything is flipped for the "ltr" function.
 
   for (let i = 0; i < range.set.length; ++i) {
     const comparators = range.set[i]
@@ -61,14 +49,10 @@ const outside = (version, range, hilo, options) => {
       }
     })
 
-    // If the edge version comparator has a operator then our version
-    // isn't outside it
     if (high.operator === comp || high.operator === ecomp) {
       return false
     }
 
-    // If the lowest version comparator has an operator and our version
-    // is less than it then it isn't higher than the range
     if ((!low.operator || low.operator === comp) &&
         ltefn(version, low.semver)) {
       return false
@@ -77,6 +61,40 @@ const outside = (version, range, hilo, options) => {
     }
   }
   return true
+}
+
+const outside = (version, range, hilo, options) => {
+  version = new SemVer(version, options)
+  range = new Range(range, options)
+  options = parseOptions(options)
+
+  if (hilo !== '>' && hilo !== '<') {
+    throw new TypeError('Must provide a hilo val of "<" or ">"')
+  }
+
+  if (range.test(version)) {
+    return false
+  }
+
+  // An empty range has no versions to be outside of.
+  let nonEmpty = false
+  for (let i = 0; i < range.set.length && !nonEmpty; ++i) {
+    const comparators = range.set[i]
+    nonEmpty = !!minimumFromComparators(comparators, options, [comparators])
+  }
+  if (!nonEmpty) {
+    return false
+  }
+
+  const higher = legacyOutside(version, range, '>', options)
+  const lower = legacyOutside(version, range, '<', options)
+  if (hilo === '>') {
+    return higher
+  }
+  // A prerelease can fall in the gap between stable versions.  When both
+  // legacy edges match, keep the greater-than answer so the two calls can
+  // never disagree at the same time.
+  return lower && !higher
 }
 
 module.exports = outside
